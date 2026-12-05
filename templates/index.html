@@ -3,95 +3,47 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Обработка изображений</title>
-    <link rel="stylesheet" href="{{ url_for('static', path='style.css').path }}">
+    <title>ЛР 3</title>
+    <style>
+        body { font-family: Arial, sans-serif; max-width: 720px; margin: 20px auto; padding: 0 10px; }
+        fieldset { margin-bottom: 12px; }
+        img { max-width: 100%; vertical-align: middle; }
+        td { width: 50%; text-align: center; }
+    </style>
 </head>
 <body>
-<main class="workspace">
-    <header>
-        <h1>Обработка изображений</h1>
-        <p>Добавьте крест и сравните распределение цветов до и после обработки.</p>
-    </header>
-    <div class="workspace-grid">
-        <form method="post" action="/" enctype="multipart/form-data">
-            <fieldset>
-                <legend>Параметры</legend>
-                <label for="image">Изображение</label>
-                <input type="file" id="image" name="image"
-                       accept="image/png,image/jpeg,image/webp" required
-                       aria-describedby="image-limit">
-                <small id="image-limit">PNG, JPEG или WebP, до {{ max_mb }} МБ и {{ max_mp }} Мп</small>
-
-                <div class="cross-options">
-                    <div>
-                        <label for="orientation">Ориентация</label>
-                        <select id="orientation" name="orientation">
-                            {% for value, label in orientations.items() %}
-                            <option value="{{ value }}"{% if value == orientation %} selected{% endif %}>
-                                {{ label }}
-                            </option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <div>
-                        <label for="color">Цвет</label>
-                        <input type="color" id="color" name="color" value="{{ color }}">
-                    </div>
-                </div>
-
-                <label class="checkbox">
-                    <input type="checkbox" name="recognize" value="true"
-                           {% if recognize %}checked{% endif %} aria-describedby="digit-help">
-                    Распознать рукописную цифру
-                </label>
-                <small id="digit-help">Для изображения с одной цифрой на однотонном фоне</small>
-
-                <div class="captcha">
-                    <label for="answer">Код с картинки</label>
-                    <div class="captcha-row">
-                        <img src="{{ captcha }}" width="148" height="48" alt="Проверочный код">
-                        <input id="answer" name="answer" type="text" required maxlength="5"
-                               autocomplete="off" autocapitalize="characters" spellcheck="false">
-                    </div>
-                    <input type="hidden" name="token" value="{{ token }}">
-                    <a class="refresh" href="/">Другой код</a>
-                </div>
-                {% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
-                <button type="submit">Обработать</button>
-            </fieldset>
-        </form>
-
-        {% if result %}
-        <fieldset class="results">
-            <legend>Результат</legend>
-            <div class="result-meta">
-                <span>{{ result.width }} × {{ result.height }} пикселей</span>
-                <a href="{{ result.after }}" download="cross.png">Скачать PNG</a>
-            </div>
-            {% if result.digit is defined %}
-            <p class="recognition">Распознанная цифра <strong>{{ result.digit }}</strong>
-                <span>Оценка модели {{ result.confidence }}%</span>
-            </p>
-            {% endif %}
-            <div class="comparison">
-                <section aria-labelledby="before-title">
-                    <h2 id="before-title">Исходное изображение</h2>
-                    <img class="preview" src="{{ result.before }}" alt="Изображение до обработки">
-                    <h3>Распределение RGB до обработки</h3>
-                    <img class="chart" src="{{ result.before_chart }}"
-                         alt="Распределение цветов исходного изображения">
-                </section>
-                <section aria-labelledby="after-title">
-                    <h2 id="after-title">Изображение с крестом</h2>
-                    <img class="preview" src="{{ result.after }}" alt="Изображение после обработки">
-                    <h3>Распределение RGB после обработки</h3>
-                    <img class="chart" src="{{ result.after_chart }}"
-                         alt="Распределение цветов изображения с крестом">
-                </section>
-            </div>
+    <h1>Крест на изображении</h1>
+    <form method="post" enctype="multipart/form-data">
+        <fieldset>
+            <legend>Параметры</legend>
+            <p><label>Файл <input type="file" name="image" accept=".png,.jpg,.jpeg,.webp" required></label>
+                <small>до {{ max_mb }} МБ и 3 Мп</small></p>
+            <label>Ориентация
+                <select name="orientation">
+                    <option value="vertical">Вертикальный</option>
+                    <option value="horizontal">Горизонтальный</option>
+                </select>
+            </label>
+            <label>Цвет <input type="color" name="color" value="#ff0000"></label>
+            <p><label>Код <img src="{{ captcha }}" alt="Проверочный код">
+                <input name="answer" size="5" maxlength="5" required></label></p>
+            <input type="hidden" name="token" value="{{ token }}">
+            {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+            <button type="submit">Обработать</button>
         </fieldset>
-        {% endif %}
-    </div>
-</main>
+    </form>
+    {% if result %}
+    <fieldset>
+        <legend>Результат</legend>
+        <table>
+            <tr><th>Исходное</th><th>С крестом</th></tr>
+            <tr>
+                <td><img src="{{ result[0] }}" alt="Исходное изображение"></td>
+                <td><img src="{{ result[1] }}" alt="Изображение с крестом"></td>
+            </tr>
+        </table>
+        <img src="{{ result[2] }}" alt="Графики RGB до и после обработки">
+    </fieldset>
+    {% endif %}
 </body>
 </html>

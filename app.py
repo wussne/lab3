@@ -1,125 +1,109 @@
 import os
-import re
+from base64 import b64encode
+from io import BytesIO
 from pathlib import Path
-from typing import Annotated
+from secrets import randbelow, token_hex
+from time import monotonic
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
-from fastapi.responses import HTMLResponse
-from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from matplotlib.figure import Figure
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from captcha import new_challenge, verify_challenge
-from digits import classify_digit
-from processing import (
-    MAX_PIXELS,
-    ORIENTATIONS,
-    chart_url,
-    draw_cross,
-    histogram,
-    image_url,
-    open_image,
-)
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
+captchas = {}
+captcha_ttl = int(os.getenv("CAPTCHA_TTL_SECONDS", "300"))
+max_mb = int(os.getenv("MAX_UPLOAD_MB", "5"))
 
 
-ROOT = Path(__file__).parent
-MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "5"))
-MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
-COLOR_PATTERN = re.compile(r"#[0-9a-fA-F]{6}")
-
-app = FastAPI(title="Обработка изображений", docs_url=None, redoc_url=None, openapi_url=None)
-app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
-templates = Jinja2Templates(directory=ROOT / "templates")
+def data_url(buffer):
+    return "data:image/png;base64," + b64encode(buffer.getvalue()).decode()
 
 
-def page(request, status=200, error=None, result=None, orientation="vertical",
-         color="#f44732", recognize=False):
-    token, captcha = new_challenge()
+def image_url(image):
+    buffer = BytesIO()
+    image.save(buffer, "PNG")
+    return data_url(buffer)
+
+
+def draw_cross(image, orientation, color):
+    result = image.copy()
+    x, y = image.width // 2, image.height // 2
+    side = min(image.size)
+    long_arm, short_arm = side // 3, side // 6
+    dx, dy = (short_arm, long_arm) if orientation == "vertical" else (long_arm, short_arm)
+    draw = ImageDraw.Draw(result)
+    width = max(1, side // 22)
+    draw.line((x - dx, y, x + dx, y), fill=color, width=width)
+    draw.line((x, y - dy, x, y + dy), fill=color, width=width)
+    return result
+
+
+def rgb_graphs(original, result):
+    figure = Figure(figsize=(7, 3), layout="constrained")
+    axes = figure.subplots(1, 2, sharey=True)
+    for ax, image, title in zip(axes, (original, result), ("До", "После")):
+        counts = image.histogram()
+        # для каждого канала берём его 256 значений
+        for i, color in enumerate("rgb"):
+            ax.plot(counts[i * 256:(i + 1) * 256], color=color, label=color.upper())
+        ax.set(title=title, xlabel="Интенсивность", xlim=(0, 255), ylim=(0, None))
+        ax.legend()
+    axes[0].set_ylabel("Число пикселей")
+    buffer = BytesIO()
+    figure.savefig(buffer, format="png")
+    return data_url(buffer)
+
+
+def page(request, result=None, error=None, status=200):
+    token = token_hex(16)
+    code = str(randbelow(90000) + 10000)
+    if len(captchas) >= 128:
+        captchas.pop(next(iter(captchas)))
+    captchas[token] = (code, monotonic())
+    picture = Image.new("RGB", (110, 32), "#eeeeee")
+    ImageDraw.Draw(picture).text((12, 3), code, fill="black", font=ImageFont.load_default(size=24))
     return templates.TemplateResponse(
-        request=request,
-        name="index.html",
-        status_code=status,
+        request=request, name="index.html", status_code=status,
         headers={"Cache-Control": "no-store"},
-        context={
-            "token": token,
-            "captcha": captcha,
-            "orientations": ORIENTATIONS,
-            "orientation": orientation,
-            "color": color,
-            "recognize": recognize,
-            "max_mb": MAX_UPLOAD_MB,
-            "max_mp": MAX_PIXELS // 1_000_000,
-            "error": error,
-            "result": result,
-        },
+        context={"captcha": image_url(picture), "token": token,
+                 "result": result, "error": error, "max_mb": max_mb},
     )
 
 
-@app.middleware("http")
-async def check_body_size(request, call_next):
-    # резерв нужен для заголовков и текстовых полей multipart/form-data
-    size = int(request.headers.get("content-length", "0") or "0")
-    if request.method == "POST" and size > MAX_UPLOAD_BYTES + 64 * 1024:
-        return page(request, 413, error=f"Размер файла превышает {MAX_UPLOAD_MB} МБ.")
-    return await call_next(request)
-
-
-@app.get("/", response_class=HTMLResponse)
-def index(request: Request):
+@app.get("/")
+async def index(request: Request):
     return page(request)
 
 
 @app.get("/health")
-def health():
+async def health():
     return {"status": "ok"}
 
 
-@app.post("/", response_class=HTMLResponse)
-def process(
-    request: Request,
-    image: Annotated[UploadFile | None, File()] = None,
-    orientation: Annotated[str, Form()] = "vertical",
-    color: Annotated[str, Form()] = "#f44732",
-    recognize: Annotated[bool, Form()] = False,
-    token: Annotated[str, Form()] = "",
-    answer: Annotated[str, Form()] = "",
+@app.post("/")
+async def process(
+    request: Request, image: UploadFile = File(), orientation: str = Form(),
+    color: str = Form(), token: str = Form(), answer: str = Form(),
 ):
-    valid_orientation = orientation in ORIENTATIONS
-    valid_color = COLOR_PATTERN.fullmatch(color) is not None
-    form = {
-        "orientation": orientation if valid_orientation else "vertical",
-        "color": color if valid_color else "#f44732",
-        "recognize": recognize,
-    }
-
-    # проверяем капчу до декодирования и обработки изображения
-    if not verify_challenge(token, answer):
-        return page(request, 400, error="Неверный или просроченный код. Введите новый.", **form)
-    if not valid_orientation or not valid_color:
-        return page(request, 400, error="Проверьте ориентацию и цвет креста.", **form)
-    if image is None or not image.filename:
-        return page(request, 400, error="Выберите изображение.", **form)
-    data = image.file.read(MAX_UPLOAD_BYTES + 1)
-    if len(data) > MAX_UPLOAD_BYTES:
-        return page(request, 413, error=f"Размер файла превышает {MAX_UPLOAD_MB} МБ.", **form)
+    # код удаляется после первой попытки
+    saved = captchas.pop(token, None)
+    if not saved or answer.strip() != saved[0] or monotonic() - saved[1] > captcha_ttl:
+        return page(request, error="Неверный или просроченный код.", status=400)
+    if orientation not in ("vertical", "horizontal"):
+        return page(request, error="Выберите ориентацию креста.", status=400)
+    max_bytes = max_mb * 1024 * 1024
+    data = await image.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        return page(request, error=f"Размер файла превышает {max_mb} МБ.", status=413)
     try:
-        original = open_image(data)
-    except ValueError as error:
-        return page(request, 400, error=str(error), **form)
+        with Image.open(BytesIO(data), formats=["PNG", "JPEG", "WEBP"]) as opened:
+            if opened.width * opened.height > 3_000_000:
+                return page(request, error="Разрешение больше 3 Мп.", status=400)
+            original = ImageOps.exif_transpose(opened).convert("RGB")
+        result = draw_cross(original, orientation, color)
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return page(request, error="Проверьте изображение и цвет.", status=400)
 
-    processed = draw_cross(original, orientation, color)
-    before = histogram(original)
-    after = histogram(processed)
-    max_count = max(channel.max() for channel in before + after)
-    result = {
-        "before": image_url(original),
-        "after": image_url(processed),
-        "before_chart": chart_url(before, max_count),
-        "after_chart": chart_url(after, max_count),
-        "width": original.width,
-        "height": original.height,
-    }
-    if recognize:
-        digit, probability = classify_digit(original)
-        result["digit"] = digit
-        result["confidence"] = round(probability * 100, 1)
-    return page(request, result=result, **form)
+    return page(request, result=(image_url(original), image_url(result), rgb_graphs(original, result)))
