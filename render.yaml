@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: lab3-image-cross
+    runtime: python
+    plan: free
+    branch: main
+    autoDeployTrigger: checksPass
+    buildCommand: python -m pip install -r requirements.txt
+    startCommand: python -m uvicorn app:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /health
+    envVars:
+      - key: CAPTCHA_TTL_SECONDS
+        value: "300"
+      - key: MAX_UPLOAD_MB
+        value: "5"
