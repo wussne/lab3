@@ -9,6 +9,7 @@
         fieldset { margin-bottom: 12px; }
         img { max-width: 100%; vertical-align: middle; }
         #cross-image, #rotated-cross { max-width: 100%; vertical-align: middle; cursor: crosshair; }
+        #rgb-graphs { max-width: 100%; }
         td { width: 50%; text-align: center; }
     </style>
 </head>
@@ -47,14 +48,74 @@
             </tr>
         </table>
         <p>Нажмите на изображение с крестом, чтобы повернуть его в сторону точки клика.</p>
-        <p>Графики RGB для результата до поворота.</p>
-        <img src="{{ result[2] }}" alt="Графики RGB до и после обработки">
+        <img id="initial-graphs" src="{{ result[2] }}" alt="Графики RGB до и после обработки">
+        <canvas id="rgb-graphs" width="680" height="245" role="img"
+                aria-label="Графики RGB исходника и текущего результата" hidden></canvas>
     </fieldset>
     <script>
         const original = document.getElementById("original");
         const crossImage = document.getElementById("cross-image");
         const canvas = document.getElementById("rotated-cross");
-        const ctx = canvas.getContext("2d");
+        const ctx = canvas.getContext("2d", {willReadFrequently: true});
+        const graphs = document.getElementById("rgb-graphs");
+        const plot = graphs.getContext("2d");
+        let before;
+
+        function histogram(width, height) {
+            const pixels = ctx.getImageData(0, 0, width, height).data;
+            const channels = Array.from({length: 3}, () => new Uint32Array(256));
+            for (let i = 0; i < pixels.length; i += 4) {
+                channels[0][pixels[i]]++;
+                channels[1][pixels[i + 1]]++;
+                channels[2][pixels[i + 2]]++;
+            }
+            return channels;
+        }
+
+        function drawGraphs(after) {
+            const colors = ["#d22", "#080", "#22d"];
+            const maximum = Math.max(1, ...before.flatMap(channel => [...channel]),
+                                        ...after.flatMap(channel => [...channel]));
+            plot.clearRect(0, 0, graphs.width, graphs.height);
+            plot.font = "14px Arial";
+            plot.fillStyle = "#222";
+            plot.fillText("Число пикселей", 8, 18);
+
+            for (const [index, channels] of [before, after].entries()) {
+                const left = 64 + index * 340;
+                const top = 45;
+                const bottom = 194;
+                const width = 250;
+                plot.fillText(index === 0 ? "До" : "После", left + 106, 34);
+                plot.fillText("Интенсивность (0–255)", left + 48, 233);
+
+                for (const count of [0, Math.round(maximum / 2), maximum]) {
+                    const y = bottom - count / maximum * (bottom - top);
+                    plot.fillText(String(count), left - 61, y + 5);
+                    plot.fillStyle = "#ddd";
+                    plot.fillRect(left, y, width, 1);
+                    plot.fillStyle = "#222";
+                }
+
+                for (const [channel, counts] of channels.entries()) {
+                    plot.strokeStyle = colors[channel];
+                    plot.beginPath();
+                    plot.moveTo(left, bottom - counts[0] / maximum * (bottom - top));
+                    for (let value = 1; value < 256; value++) {
+                        plot.lineTo(left + value / 255 * width,
+                            bottom - counts[value] / maximum * (bottom - top));
+                    }
+                    plot.stroke();
+                    plot.fillStyle = colors[channel];
+                    plot.fillText("RGB"[channel], left + 195 + channel * 18, 35);
+                }
+                plot.fillStyle = "#222";
+            }
+
+            document.getElementById("initial-graphs").hidden = true;
+            graphs.hidden = false;
+        }
+
         const color = {{ result[3] | tojson }};
 
         document.getElementById("cross-cell").addEventListener("click", (event) => {
@@ -73,6 +134,7 @@
             canvas.width = w;
             canvas.height = h;
             ctx.drawImage(original, 0, 0);
+            before ??= histogram(w, h);
             ctx.translate(x, y);
             ctx.rotate(Math.atan2(dy, dx));
 
@@ -90,6 +152,7 @@
 
             crossImage.hidden = true;
             canvas.hidden = false;
+            drawGraphs(histogram(w, h));
         });
     </script>
     {% endif %}
