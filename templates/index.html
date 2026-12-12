@@ -8,6 +8,7 @@
         body { font-family: Arial, sans-serif; max-width: 720px; margin: 20px auto; padding: 0 10px; }
         fieldset { margin-bottom: 12px; }
         img { max-width: 100%; vertical-align: middle; }
+        #cross-image, #rotated-cross { max-width: 100%; vertical-align: middle; cursor: crosshair; }
         td { width: 50%; text-align: center; }
     </style>
 </head>
@@ -38,12 +39,59 @@
         <table>
             <tr><th>Исходное</th><th>С крестом</th></tr>
             <tr>
-                <td><img src="{{ result[0] }}" alt="Исходное изображение"></td>
-                <td><img src="{{ result[1] }}" alt="Изображение с крестом"></td>
+                <td><img id="original" src="{{ result[0] }}" alt="Исходное изображение"></td>
+                <td id="cross-cell">
+                    <img id="cross-image" src="{{ result[1] }}" alt="Изображение с крестом">
+                    <canvas id="rotated-cross" aria-label="Изображение с повёрнутым крестом" hidden></canvas>
+                </td>
             </tr>
         </table>
+        <p>Нажмите на изображение с крестом, чтобы повернуть его в сторону точки клика.</p>
+        <p>Графики RGB для результата до поворота.</p>
         <img src="{{ result[2] }}" alt="Графики RGB до и после обработки">
     </fieldset>
+    <script>
+        const original = document.getElementById("original");
+        const crossImage = document.getElementById("cross-image");
+        const canvas = document.getElementById("rotated-cross");
+        const ctx = canvas.getContext("2d");
+        const color = {{ result[3] | tojson }};
+
+        document.getElementById("cross-cell").addEventListener("click", (event) => {
+            if (event.target !== crossImage && event.target !== canvas) return;
+            if (!ctx || !original.complete || !original.naturalWidth) return;
+
+            const {left, top, width, height} = event.target.getBoundingClientRect();
+            const w = original.naturalWidth;
+            const h = original.naturalHeight;
+            const x = Math.floor(w / 2);
+            const y = Math.floor(h / 2);
+            const dx = (event.clientX - left) * w / width - x;
+            const dy = (event.clientY - top) * h / height - y;
+            if (Math.hypot(dx, dy) < 1) return;
+
+            canvas.width = w;
+            canvas.height = h;
+            ctx.drawImage(original, 0, 0);
+            ctx.translate(x, y);
+            ctx.rotate(Math.atan2(dy, dx));
+
+            const side = Math.min(w, h);
+            const longArm = Math.floor(side / 3);
+            const shortArm = Math.floor(side / 6);
+            ctx.strokeStyle = `rgb(${color.join(",")})`;
+            ctx.lineWidth = Math.max(1, Math.floor(side / 22));
+            ctx.beginPath();
+            ctx.moveTo(-longArm, 0);
+            ctx.lineTo(longArm, 0);
+            ctx.moveTo(0, -shortArm);
+            ctx.lineTo(0, shortArm);
+            ctx.stroke();
+
+            crossImage.hidden = true;
+            canvas.hidden = false;
+        });
+    </script>
     {% endif %}
 </body>
 </html>

@@ -8,7 +8,7 @@ from time import monotonic
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.templating import Jinja2Templates
 from matplotlib.figure import Figure
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageColor, ImageDraw, ImageFont, ImageOps
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
@@ -102,8 +102,9 @@ async def process(
             if opened.width * opened.height > 3_000_000:
                 return page(request, error="Разрешение больше 3 Мп.", status=400)
             original = ImageOps.exif_transpose(opened).convert("RGB")
+        color = ImageColor.getcolor(color, "RGB")
         result = draw_cross(original, orientation, color)
     except (OSError, ValueError, Image.DecompressionBombError):
         return page(request, error="Проверьте изображение и цвет.", status=400)
 
-    return page(request, result=(image_url(original), image_url(result), rgb_graphs(original, result)))
+    return page(request, result=(image_url(original), image_url(result), rgb_graphs(original, result), color))
